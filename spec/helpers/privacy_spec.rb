@@ -32,16 +32,17 @@ RSpec.describe Legion::Extensions::Autofix::Helpers::Privacy do
   end
   describe '#autofix_log' do
     it 'uses structured handle_exception with safe details' do
-      host.define_singleton_method(:handle_exception) { |*| nil }
-      allow(host).to receive(:handle_exception)
+      allow(host).to receive(:handle_exception).and_call_original
+      error = StandardError.new('contact alice@example.com')
+      error.set_backtrace(['/home/alice@example.com/runner.rb:42:in `run`'])
 
-      host.send(:autofix_log, error: StandardError.new('raw secret'), context: 'boundary')
+      host.send(:autofix_log, error: error, context: 'boundary')
 
-      expect(host).to have_received(:handle_exception).with(
-        an_instance_of(StandardError),
-        handled:         true,
-        payload_summary: { operation: 'boundary' }
-      )
+      expect(host).to have_received(:handle_exception) do |safe_error, **options|
+        expect(safe_error.message).not_to include('alice@example.com')
+        expect(safe_error.backtrace).to eq(['[path withheld]:42'])
+        expect(options).to include(level: :warn, operation: 'boundary')
+      end
     end
   end
 

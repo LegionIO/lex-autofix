@@ -59,6 +59,7 @@ module Legion
                 lint_result = run_lint(checkout_path: checkout_path, owner: org, repo: repo)
                 if lint_result[:success]
                   return { success: true, checkout_path: checkout_path,
+                           edited_files: edits.map { |edit| edit.fetch('file') }.uniq,
                            issue_number: issue_number, org: org, repo: repo,
                            branch: branch, summary: summary }
                 end
@@ -119,10 +120,6 @@ module Legion
             return path if gem_base.empty?
 
             path.delete_prefix("#{gem_base}/")
-          end
-
-          def slug(text)
-            text.to_s.downcase.gsub(/[^a-z0-9]+/, '-').gsub(/^-+|-+$/, '')[0, 40]
           end
 
           def build_messages(attempt:, error_details:, files:, test_output:)

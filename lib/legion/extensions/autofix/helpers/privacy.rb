@@ -2,29 +2,30 @@
 
 require 'digest'
 require 'legion/logging/helper'
+require 'open3'
 require 'shellwords'
+require 'legion/extensions/autofix/settings'
 module Legion
   module Extensions
     module Autofix
       module Helpers
         module Privacy
+          include Legion::Logging::Helper
+          extend Legion::Logging::Helper
+
           class Blocked < StandardError; end
 
           module_function
 
           def autofix_log(error:, context:)
-            logger = if respond_to?(:handle_exception, true)
-                       self
-                     else
-                       Object.new.extend(Legion::Logging::Helper)
-                     end
+            # Redaction itself can fail. Preserve stack line numbers, never raw paths or messages.
             safe_error = StandardError.new("autofix operation failed (#{error.class})")
-            safe_error.set_backtrace(["autofix: #{context}"])
-            logger.handle_exception(safe_error, handled: true, payload_summary: { operation: context.to_s })
+            safe_error.set_backtrace(Array(error.backtrace).map { |frame| "[path withheld]:#{frame[/:(\d+)(?::in |$)/, 1] || '?'}" })
+            handle_exception(safe_error, level: :warn, operation: context)
           end
 
           def autofix_enabled?
-            defined?(Legion::Settings) && Legion::Settings.dig(:autofix, :enabled) == true
+            Legion::Settings.dig(:autofix, :enabled) == true
           rescue StandardError => e
             autofix_log(error: e, context: 'autofix settings unavailable')
             false
@@ -125,6 +126,7 @@ module Legion
           end
 
           def autofix_failure(error:)
+            autofix_log(error: error, context: 'autofix operation failed')
             { success: false, reason: autofix_sanitize(value: error.message) }
           rescue Blocked => e
             autofix_log(error: e, context: 'autofix failure details withheld')
@@ -144,20 +146,63 @@ module Legion
 
           def autofix_generated_branch(owner:, repo:, issue_number:)
             autofix_destination!(owner: owner, repo: repo)
+            raise Blocked, 'invalid autofix issue number' unless issue_number.is_a?(Integer) && issue_number.positive?
+
             digest = Digest::SHA256.hexdigest("#{owner}/#{repo}/#{issue_number}")[0, 16]
             "autofix/#{issue_number}-#{digest}"
           end
 
           def autofix_edits!(edits:)
+            raise Blocked, 'invalid autofix edits' unless edits.is_a?(Array) && !edits.empty? && edits.all?(Hash)
+
+            edits = edits.map { |edit| edit.transform_keys(&:to_s) }
+            fields = %w[file old new]
+            unless edits.all? { |edit| fields.all? { |key| edit[key].is_a?(String) } && !edit['file'].empty? && !edit['old'].empty? }
+              raise Blocked, 'invalid autofix edit fields'
+            end
+
             safe_edits = autofix_sanitize(value: edits)
             raise Blocked, 'autofix edits contain private data' unless safe_edits == edits
 
             edits
           end
 
+          def autofix_checkout_file!(checkout_path:, relative_path:)
+            unless relative_path.is_a?(String) && !relative_path.empty? && !relative_path.start_with?('/') &&
+                   !relative_path.include?("\0") && !relative_path.split('/').intersect?(%w[.. .git])
+              raise Blocked, 'invalid autofix file path'
+            end
+
+            root = ::File.realpath(checkout_path)
+            path = ::File.expand_path(relative_path, root)
+            raise Blocked, 'autofix file is outside checkout' unless path.start_with?("#{root}/")
+
+            raise Blocked, 'autofix symlink is outside checkout' if ::File.exist?(path) && !::File.realpath(path).start_with?("#{root}/")
+
+            path
+          end
+
+          def autofix_publication_files!(checkout_path:, edited_files:)
+            raise Blocked, 'autofix edited files missing' unless edited_files.is_a?(Array) && !edited_files.empty?
+
+            edited_files.each do |path|
+              resolved_path = autofix_checkout_file!(checkout_path: checkout_path, relative_path: path)
+              raise Blocked, 'autofix file missing' unless ::File.file?(resolved_path)
+              raise Blocked, 'autofix file path contains private data' unless autofix_sanitize(value: path) == path
+            end
+            _, tracked = Open3.capture2e('git', '-C', checkout_path, '--literal-pathspecs', 'ls-files', '--error-unmatch', '--', *edited_files)
+            raise Blocked, 'autofix files must be tracked' unless tracked.success?
+
+            patch, status = Open3.capture2e('git', '-C', checkout_path, '--literal-pathspecs', 'diff',
+                                            '--no-ext-diff', '--no-textconv', '--unified=0', 'HEAD', '--', *edited_files)
+            raise Blocked, 'autofix patch is unsafe' unless status.success? && autofix_sanitize(value: patch) == patch
+
+            edited_files
+          end
+
           def autofix_checkout_destination!(checkout_path:, owner: nil, repo: nil)
             autofix_authorize!(owner: owner, repo: repo)
-            remote_url = `git -C #{Shellwords.escape(checkout_path)} config --get remote.origin.url`.strip
+            remote_url = `git -C #{Shellwords.escape(checkout_path)} remote get-url origin`.strip
             autofix_remote_destination!(remote_url: remote_url, owner: owner, repo: repo)
           end
 

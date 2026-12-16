@@ -95,6 +95,7 @@ module Legion
 
             ship(
               checkout_path: fix_result[:checkout_path],
+              edited_files:  fix_result.fetch(:edited_files),
               owner:         org,
               repo:          repo,
               branch:        branch,
@@ -135,10 +136,6 @@ module Legion
           rescue StandardError => e
             autofix_log(error: e, context: 'autofix checkout directory unavailable')
             nil
-          end
-
-          def slug(text)
-            text.to_s.downcase.gsub(/[^a-z0-9]+/, '-').slice(0, 40).chomp('-')
           end
 
           def cache_get(key)

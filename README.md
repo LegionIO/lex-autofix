@@ -51,6 +51,8 @@ Only active when `autofix.enabled` is exactly `true`, with an explicit GitHub or
 
 The publication boundary uses Privatecore's offline pattern detector and irreversible redaction. Pattern detection covers configured formats only; it is not a complete PHI detector, and values that cannot be sanitized fail closed.
 
+Source reads and model edits must stay inside the temporary checkout; traversal, escaping symlinks and `.git` paths are rejected. Only existing tracked `edited_files` are staged and committed, after checking the final diff for detected private data. Direct `ship` / `commit_and_push` callers must supply that list. Fetch and effective push URLs must resolve to the same explicitly permitted GitHub repository.
+
 ## Installation
 
 Add to your Gemfile:
@@ -61,7 +63,10 @@ gem 'lex-autofix'
 
 ## Configuration
 
+Configuration remains under top-level `autofix`, not `extensions.autofix`. Registered defaults fill missing values without overriding explicit user policy.
+
 | Setting | Default | Purpose |
+|---------|---------|---------|
 | `autofix.enabled` | `false` | Exact opt-in required before buffering, triage, fixing, or publication |
 | `autofix.batch.window_seconds` | `300` | Time window before batch flush |
 | `autofix.batch.count_threshold` | `3` | Error count per group to trigger flush |

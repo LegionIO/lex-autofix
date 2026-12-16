@@ -10,19 +10,25 @@ module Legion
         module Ship # rubocop:disable Legion/Extension/RunnerIncludeHelpers
           include Legion::Extensions::Autofix::Helpers::Privacy
 
-          def commit_and_push(checkout_path:, branch:, message:, owner: nil, repo: nil)
-            autofix_authorize!(owner: owner, repo: repo)
-            remote_url = `git -C #{Shellwords.escape(checkout_path)} config --get remote.origin.url`.strip
-            remote_owner, remote_repo = autofix_remote_destination!(remote_url: remote_url, owner: owner, repo: repo)
+          def commit_and_push(checkout_path:, branch:, message:, edited_files:, owner: nil, repo: nil)
+            remote_owner, remote_repo = autofix_checkout_destination!(checkout_path: checkout_path, owner: owner, repo: repo)
             owner ||= remote_owner
             repo ||= remote_repo
             autofix_branch!(branch: branch, owner: owner, repo: repo)
             safe_message = autofix_sanitize(value: message)
             raise Legion::Extensions::Autofix::Helpers::Privacy::Blocked, 'autofix message contains private data' unless safe_message == message
 
+            push_urls = `git -C #{Shellwords.escape(checkout_path)} remote get-url --push --all origin`.lines.map(&:strip)
+            raise Legion::Extensions::Autofix::Helpers::Privacy::Blocked, 'autofix push destination missing' if push_urls.empty?
+
+            push_urls.each { |url| autofix_remote_destination!(remote_url: url, owner: owner, repo: repo) }
+            edited_files = autofix_publication_files!(checkout_path: checkout_path, edited_files: edited_files)
+
             Dir.chdir(checkout_path) do
-              return { success: false, reason: 'git add failed' } unless system('git', 'add', '-A')
-              return { success: false, reason: 'git commit failed' } unless system('git', 'commit', '-m', safe_message)
+              return { success: false, reason: 'git add failed' } unless system('git', '--literal-pathspecs', 'add', '--', *edited_files)
+              unless system('git', '--literal-pathspecs', 'commit', '--only', '-m', safe_message, '--', *edited_files)
+                return { success: false, reason: 'git commit failed' }
+              end
               return { success: false, reason: 'git push failed' } unless system('git', 'push', '-u', 'origin', branch)
             end
 
@@ -47,13 +53,14 @@ module Legion
             autofix_failure(error: e)
           end
 
-          def ship(checkout_path:, branch:, issue_number:, summary:, owner: nil, repo: nil, # rubocop:disable Metrics/ParameterLists
+          def ship(checkout_path:, branch:, issue_number:, summary:, edited_files:, owner: nil, repo: nil, # rubocop:disable Metrics/ParameterLists
                    token: nil, org: nil, checkout_dir: nil, **)
             owner ||= org || Legion::Settings.dig(:autofix, :github, :org)
             autofix_destination!(owner: owner, repo: repo)
             token ||= Legion::Settings.dig(:autofix, :github, :token)
             commit_result = commit_and_push(
               checkout_path: checkout_path,
+              edited_files:  edited_files,
               branch:        branch,
               message:       autofix_sanitize(value: "fix: #{summary}"),
               owner:         owner,

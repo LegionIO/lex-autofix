@@ -36,6 +36,26 @@ RSpec.describe Legion::Extensions::Autofix::Actor::LogConsumer do
   end
 
   describe '#enabled?' do
+    [nil, false, 'true', 1].each do |value|
+      it "remains disabled when opt-in is #{value.inspect}" do
+        allow(Legion::Settings).to receive(:dig).with(:autofix, :enabled).and_return(value)
+
+        expect(actor.enabled?).to be(false)
+      end
+    end
+
+    it 'fails closed and reports safely when settings lookup raises' do
+      allow(Legion::Settings).to receive(:dig).and_call_original
+      allow(Legion::Settings).to receive(:dig).with(:autofix, :enabled).and_raise(StandardError, 'alice@example.com')
+      allow(actor).to receive(:handle_exception).and_call_original
+
+      expect(actor.enabled?).to be(false)
+      expect(actor).to have_received(:handle_exception) do |error, **options|
+        expect(error.message).not_to include('alice@example.com')
+        expect(options[:level]).to eq(:warn)
+      end
+    end
+
     context 'when Legion::LLM is defined and started? returns true' do
       before do
         stub_const('Legion::LLM', Module.new do

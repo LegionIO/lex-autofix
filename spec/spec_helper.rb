@@ -43,6 +43,8 @@ require 'legion/extensions/autofix'
 RSpec.configure do |config|
   config.before do
     stub_const('Legion::Settings', Module.new do
+      def self.[](*) = nil
+
       def self.dig(*keys)
         {
           %i[autofix enabled]             => true,

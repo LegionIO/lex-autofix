@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'autofix/version'
+require 'legion/extensions/autofix/settings'
 
 module Legion
   module Extensions

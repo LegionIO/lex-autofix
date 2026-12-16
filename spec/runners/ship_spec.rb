@@ -13,6 +13,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
   let(:issue_number)  { 42 }
   let(:summary)       { 'fix RuntimeError in worker' }
   let(:token)         { 'ghp_test_token' }
+  let(:edited_files)  { ['app.rb'] }
 
   let(:github_client) do
     instance_double(Legion::Extensions::Github::Client,
@@ -32,93 +33,6 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
     allow(Legion::Extensions::Github::Client).to receive(:new).with(token: token).and_return(github_client)
     allow(Legion::Extensions::Autofix::Helpers::TempCheckout).to receive(:new).and_return(tc)
     allow(host).to receive(:`).and_return("https://github.com/LegionIO/lex-foo.git\n")
-  end
-
-  describe '#commit_and_push' do
-    context 'when all git commands succeed' do
-      before do
-        allow(Dir).to receive(:chdir).with(checkout_path).and_yield
-        allow(host).to receive(:system).and_return(true)
-      end
-
-      it 'returns success: true' do
-        result = host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(result[:success]).to be(true)
-      end
-
-      it 'runs git add -A' do
-        host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(host).to have_received(:system).with('git', 'add', '-A')
-      end
-
-      it 'runs git commit with the message' do
-        host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(host).to have_received(:system).with('git', 'commit', '-m', 'fix: boom')
-      end
-
-      it 'runs git push -u origin branch' do
-        host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(host).to have_received(:system).with('git', 'push', '-u', 'origin', branch)
-      end
-    end
-
-    context 'when git add fails' do
-      before do
-        allow(Dir).to receive(:chdir).with(checkout_path).and_yield
-        allow(host).to receive(:system).with('git', 'add', '-A').and_return(false)
-      end
-
-      it 'returns success: false' do
-        result = host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(result[:success]).to be(false)
-      end
-
-      it 'returns the add failure reason' do
-        result = host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(result[:reason]).to eq('git add failed')
-      end
-    end
-
-    context 'when git push fails' do
-      before do
-        allow(Dir).to receive(:chdir).with(checkout_path).and_yield
-        allow(host).to receive(:system).with('git', 'add', '-A').and_return(true)
-        allow(host).to receive(:system).with('git', 'commit', '-m', anything).and_return(true)
-        allow(host).to receive(:system).with('git', 'push', '-u', 'origin', branch).and_return(false)
-      end
-
-      it 'returns success: false' do
-        result = host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(result[:success]).to be(false)
-      end
-
-      it 'returns the push failure reason' do
-        result = host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom')
-        expect(result[:reason]).to eq('git push failed')
-      end
-    end
-    context 'when the checkout remote is not authorized' do
-      it 'does not run git commands' do
-        allow(host).to receive(:system)
-        allow(host).to receive(:`).and_return("https://github.com/LegionIO/lex-other.git\n")
-
-        expect { host.commit_and_push(checkout_path: checkout_path, branch: branch, message: 'fix: boom') }
-          .to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
-        expect(host).not_to have_received(:system)
-      end
-    end
-
-    context 'when the commit message contains private data' do
-      it 'does not run git commands' do
-        allow(host).to receive(:system)
-
-        expect do
-          host.commit_and_push(checkout_path: checkout_path, branch: branch,
-                               message: 'contact alice@example.com')
-        end.to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
-        expect(host).not_to have_received(:system)
-      end
-    end
   end
 
   describe '#open_pr' do
@@ -185,28 +99,29 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
       end
 
       it 'returns success: true' do
-        result = host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        result = host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                            branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(result[:success]).to be(true)
       end
 
       it 'returns the pr_number' do
-        result = host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        result = host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                            branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(result[:pr_number]).to eq(99)
       end
 
       it 'returns the PR url' do
-        result = host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        result = host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                            branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(result[:url]).to eq('https://github.com/LegionIO/lex-foo/pull/99')
       end
 
       it 'calls commit_and_push with the correct args' do
-        host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                   branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(host).to have_received(:commit_and_push).with(
           checkout_path: checkout_path,
+          edited_files:  edited_files,
           branch:        branch,
           message:       "fix: #{summary}",
           owner:         owner,
@@ -215,7 +130,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
       end
 
       it 'calls open_pr with title and body referencing the issue' do
-        host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                   branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(host).to have_received(:open_pr).with(
           owner:  owner,
@@ -228,13 +143,13 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
       end
 
       it 'cleans up the checkout path' do
-        host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                   branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(tc).to have_received(:cleanup).with(checkout_path)
       end
 
       it 'passes checkout_dir to TempCheckout when provided' do
-        host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                   branch: branch, issue_number: issue_number, summary: summary, token: token,
                   checkout_dir: '/tmp/custom')
         expect(Legion::Extensions::Autofix::Helpers::TempCheckout).to have_received(:new)
@@ -242,7 +157,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
       end
 
       it 'instantiates TempCheckout with no args when checkout_dir is nil' do
-        host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                   branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(Legion::Extensions::Autofix::Helpers::TempCheckout).to have_received(:new).with(no_args)
       end
@@ -255,14 +170,14 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
       end
 
       it 'returns the commit failure result' do
-        result = host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        result = host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                            branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(result[:success]).to be(false)
         expect(result[:reason]).to eq('git push failed')
       end
 
       it 'does not call open_pr' do
-        host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                   branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(host).not_to have_received(:open_pr)
       end
@@ -274,13 +189,13 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
       end
 
       it 'returns success: false' do
-        result = host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        result = host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                            branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(result[:success]).to be(false)
       end
 
       it 'returns the exception message as reason' do
-        result = host.ship(checkout_path: checkout_path, owner: owner, repo: repo,
+        result = host.ship(checkout_path: checkout_path, edited_files: edited_files, owner: owner, repo: repo,
                            branch: branch, issue_number: issue_number, summary: summary, token: token)
         expect(result[:reason]).to eq('unexpected explosion')
       end

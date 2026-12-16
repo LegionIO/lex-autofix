@@ -108,6 +108,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Fix do
       it 'returns the checkout_path' do
         result = host.attempt_fix(repo_url: repo_url, branch: branch, error_details: error_details)
         expect(result[:checkout_path]).to eq(checkout_path)
+        expect(result[:edited_files]).to eq(['lib/lex/foo/runner.rb'])
       end
 
       it 'calls LLM once' do
