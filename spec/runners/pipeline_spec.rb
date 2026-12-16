@@ -232,6 +232,24 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
       end
     end
 
+    context 'when an actionable cluster fails' do
+      before do
+        allow(host).to receive(:batch_triage).and_return(
+          success:        true,
+          clusters:       [actionable_cluster],
+          actionable:     [actionable_cluster],
+          non_actionable: []
+        )
+        allow(host).to receive(:process_cluster).and_return(success: false, reason: 'denied')
+      end
+
+      it 'propagates the cluster failure' do
+        result = host.run_pipeline
+
+        expect(result).to eq(success: false, reason: 'denied')
+      end
+    end
+
     context 'when triage returns no clusters' do
       before do
         allow(host).to receive(:batch_triage).and_return(

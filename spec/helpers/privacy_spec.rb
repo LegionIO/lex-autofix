@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'spec_helper'
-require 'legion/extensions/autofix/helpers/privacy'
+require 'legion/extensions/privatecore/helpers/redactor'
 require 'legion/extensions/autofix/runners/triage'
 require 'legion/extensions/autofix/runners/pipeline'
 
@@ -30,17 +30,32 @@ RSpec.describe Legion::Extensions::Autofix::Helpers::Privacy do
         .to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
     end
   end
+  describe '#autofix_log' do
+    it 'uses structured handle_exception with safe details' do
+      host.define_singleton_method(:handle_exception) { |*| nil }
+      allow(host).to receive(:handle_exception)
+
+      host.send(:autofix_log, error: StandardError.new('raw secret'), context: 'boundary')
+
+      expect(host).to have_received(:handle_exception).with(
+        an_instance_of(StandardError),
+        handled:         true,
+        payload_summary: { operation: 'boundary' }
+      )
+    end
+  end
 
   describe 'authorization' do
     let(:settings) { { enabled: true, org: 'LegionIO', repositories: ['lex-foo'] } }
 
     before do
+      settings_ref = settings
       stub_const('Legion::Settings', Module.new do
         define_singleton_method(:dig) do |*keys|
           {
-            %i[autofix enabled]             => settings[:enabled],
-            %i[autofix github org]          => settings[:org],
-            %i[autofix github repositories] => settings[:repositories]
+            %i[autofix enabled]             => settings_ref[:enabled],
+            %i[autofix github org]          => settings_ref[:org],
+            %i[autofix github repositories] => settings_ref[:repositories]
           }[keys]
         end
       end)
@@ -89,6 +104,14 @@ RSpec.describe Legion::Extensions::Autofix::Helpers::Privacy do
 
       expect(buffer).not_to have_received(:add)
       expect(buffer).not_to have_received(:flush!)
+    end
+    it 'denies public test execution when disabled' do
+      host = Object.new.extend(Legion::Extensions::Autofix::Runners::Fix)
+      allow(host).to receive(:system)
+
+      expect { host.run_tests(checkout_path: '/tmp/checkout') }
+        .to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
+      expect(host).not_to have_received(:system)
     end
   end
 end

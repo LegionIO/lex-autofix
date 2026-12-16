@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'shellwords'
 require_relative '../helpers/privacy'
 
 module Legion
@@ -9,12 +10,19 @@ module Legion
         module Ship # rubocop:disable Legion/Extension/RunnerIncludeHelpers
           include Legion::Extensions::Autofix::Helpers::Privacy
 
-          def commit_and_push(checkout_path:, branch:, message:)
-            raise Legion::Extensions::Autofix::Helpers::Privacy::Blocked, 'autofix is disabled' unless autofix_enabled?
+          def commit_and_push(checkout_path:, branch:, message:, owner: nil, repo: nil)
+            autofix_authorize!(owner: owner, repo: repo)
+            remote_url = `git -C #{Shellwords.escape(checkout_path)} config --get remote.origin.url`.strip
+            remote_owner, remote_repo = autofix_remote_destination!(remote_url: remote_url, owner: owner, repo: repo)
+            owner ||= remote_owner
+            repo ||= remote_repo
+            autofix_branch!(branch: branch, owner: owner, repo: repo)
+            safe_message = autofix_sanitize(value: message)
+            raise Legion::Extensions::Autofix::Helpers::Privacy::Blocked, 'autofix message contains private data' unless safe_message == message
 
             Dir.chdir(checkout_path) do
               return { success: false, reason: 'git add failed' } unless system('git', 'add', '-A')
-              return { success: false, reason: 'git commit failed' } unless system('git', 'commit', '-m', message)
+              return { success: false, reason: 'git commit failed' } unless system('git', 'commit', '-m', safe_message)
               return { success: false, reason: 'git push failed' } unless system('git', 'push', '-u', 'origin', branch)
             end
 
@@ -22,7 +30,7 @@ module Legion
           end
 
           def open_pr(owner:, repo:, branch:, title:, body:, token:)
-            autofix_destination!(owner: owner, repo: repo)
+            autofix_branch!(branch: branch, owner: owner, repo: repo)
             client = Legion::Extensions::Github::Client.new(token: token)
             result = client.create_pull_request(
               owner: owner,
@@ -47,7 +55,9 @@ module Legion
             commit_result = commit_and_push(
               checkout_path: checkout_path,
               branch:        branch,
-              message:       autofix_sanitize(value: "fix: #{summary}")
+              message:       autofix_sanitize(value: "fix: #{summary}"),
+              owner:         owner,
+              repo:          repo
             )
             return commit_result unless commit_result[:success]
 

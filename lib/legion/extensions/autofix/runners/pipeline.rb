@@ -53,7 +53,8 @@ module Legion
 
             triage_result[:actionable].each do |cluster|
               autofix_cluster_events!(cluster: cluster, events: events)
-              process_cluster(cluster: cluster, events: events)
+              cluster_result = process_cluster(cluster: cluster, events: events)
+              return cluster_result unless cluster_result[:success]
             end
 
             { success: true }
@@ -78,7 +79,7 @@ module Legion
 
             summary  = cluster[:summary].to_s
             repo_url = "https://github.com/#{org}/#{repo}.git"
-            branch   = "autofix/#{issue_number}-#{slug(summary)}"
+            branch   = autofix_generated_branch(owner: org, repo: repo, issue_number: issue_number)
 
             fix_result = attempt_fix(
               repo_url:      repo_url,

@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require 'digest'
+require 'legion/logging/helper'
+require 'shellwords'
 module Legion
   module Extensions
     module Autofix
@@ -10,8 +13,14 @@ module Legion
           module_function
 
           def autofix_log(error:, context:)
-            logger = respond_to?(:log, true) ? log : nil # rubocop:disable Legion/HelperMigration/LoggingGuard
-            logger.warn("#{context}: #{error.class}") if logger.respond_to?(:warn)
+            logger = if respond_to?(:handle_exception, true)
+                       self
+                     else
+                       Object.new.extend(Legion::Logging::Helper)
+                     end
+            safe_error = StandardError.new("autofix operation failed (#{error.class})")
+            safe_error.set_backtrace(["autofix: #{context}"])
+            logger.handle_exception(safe_error, handled: true, payload_summary: { operation: context.to_s })
           end
 
           def autofix_enabled?
@@ -120,6 +129,53 @@ module Legion
           rescue Blocked => e
             autofix_log(error: e, context: 'autofix failure details withheld')
             { success: false, reason: 'autofix privacy sanitization failed' }
+          end
+
+          def autofix_branch!(branch:, owner:, repo:)
+            autofix_destination!(owner: owner, repo: repo)
+            raise Blocked, 'invalid autofix branch' unless branch.is_a?(String) &&
+                                                           branch.match?(%r{\A[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\z}) &&
+                                                           !branch.include?('..') && !branch.include?('//') &&
+                                                           !branch.include?('/.') && !branch.end_with?('.lock')
+            raise Blocked, 'autofix branch contains private data' unless autofix_sanitize(value: branch) == branch
+
+            branch
+          end
+
+          def autofix_generated_branch(owner:, repo:, issue_number:)
+            autofix_destination!(owner: owner, repo: repo)
+            digest = Digest::SHA256.hexdigest("#{owner}/#{repo}/#{issue_number}")[0, 16]
+            "autofix/#{issue_number}-#{digest}"
+          end
+
+          def autofix_edits!(edits:)
+            safe_edits = autofix_sanitize(value: edits)
+            raise Blocked, 'autofix edits contain private data' unless safe_edits == edits
+
+            edits
+          end
+
+          def autofix_checkout_destination!(checkout_path:, owner: nil, repo: nil)
+            autofix_authorize!(owner: owner, repo: repo)
+            remote_url = `git -C #{Shellwords.escape(checkout_path)} config --get remote.origin.url`.strip
+            autofix_remote_destination!(remote_url: remote_url, owner: owner, repo: repo)
+          end
+
+          def autofix_remote_destination!(remote_url:, owner: nil, repo: nil)
+            autofix_authorize!(owner: owner, repo: repo)
+            match = remote_url.to_s.strip.match(
+              %r{\A(?:https://github\.com/|git@github\.com:)([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?\z}
+            )
+            raise Blocked, 'invalid autofix remote' unless match
+
+            remote_owner = match[1]
+            remote_repo = match[2]
+            raise Blocked, 'autofix remote mismatch' if (owner && owner != remote_owner) || (repo && repo != remote_repo)
+
+            owner ||= remote_owner
+            repo ||= remote_repo
+            autofix_destination!(owner: owner, repo: repo)
+            [owner, repo]
           end
 
           def autofix_repo_url!(repo_url:, owner: nil, repo: nil)
