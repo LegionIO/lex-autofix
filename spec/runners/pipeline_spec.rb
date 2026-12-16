@@ -24,6 +24,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
       summary:        'RuntimeError in lex-foo',
       actionable:     true,
       suggested_repo: 'lex-foo',
+      events:         [0],
       diagnosis:      'Unhandled RuntimeError'
     }
   end
@@ -56,7 +57,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
 
       def create_comment(owner:, repo:, issue_number:, body:); end
 
-      def create_pull_request(owner:, repo:, title:, head:, base:, body:); end
+      def create_pull_request(owner:, repo:, title:, head:, base:, body:, draft:); end
     end)
 
     described_class.instance_variable_set(:@buffer, buffer)
@@ -231,6 +232,24 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
       end
     end
 
+    context 'when an actionable cluster fails' do
+      before do
+        allow(host).to receive(:batch_triage).and_return(
+          success:        true,
+          clusters:       [actionable_cluster],
+          actionable:     [actionable_cluster],
+          non_actionable: []
+        )
+        allow(host).to receive(:process_cluster).and_return(success: false, reason: 'denied')
+      end
+
+      it 'propagates the cluster failure' do
+        result = host.run_pipeline
+
+        expect(result).to eq(success: false, reason: 'denied')
+      end
+    end
+
     context 'when triage returns no clusters' do
       before do
         allow(host).to receive(:batch_triage).and_return(
@@ -276,8 +295,14 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
 
     before do
       stub_const('Legion::Settings', Module.new do
-        def self.dig(*_keys)
-          nil
+        def self.dig(*keys)
+          {
+            %i[autofix enabled]             => true,
+            %i[autofix github org]          => 'LegionIO',
+            %i[autofix github repositories] => %w[lex-foo lex-bar],
+            %i[autofix github token]        => 'ghp_test_token',
+            %i[autofix llm max_retries]     => 3
+          }[keys]
         end
 
         def self.[](*)
@@ -330,7 +355,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
           { success: true, action: :created, issue_number: 7 }
         )
         allow(host).to receive(:attempt_fix).and_return(
-          { success: true, checkout_path: fix_checkout_path }
+          { success: true, checkout_path: fix_checkout_path, edited_files: ['app.rb'] }
         )
         allow(host).to receive(:ship).and_return(
           { success: true, pr_number: 99, url: 'https://github.com/LegionIO/lex-foo/pull/99' }
@@ -354,6 +379,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
         host.process_cluster(cluster: actionable_cluster, events: events)
         expect(host).to have_received(:ship) do |args|
           expect(args[:checkout_path]).to eq(fix_checkout_path)
+          expect(args[:edited_files]).to eq(['app.rb'])
           expect(args[:issue_number]).to eq(7)
           expect(args[:repo]).to eq('lex-foo')
           expect(args[:owner]).to eq('LegionIO')
@@ -382,31 +408,6 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
         host.process_cluster(cluster: actionable_cluster, events: events)
         expect(host).not_to have_received(:ship)
       end
-    end
-  end
-
-  describe '#slug' do
-    it 'lowercases the text' do
-      expect(host.send(:slug, 'RuntimeError In Foo')).to eq('runtimeerror-in-foo')
-    end
-
-    it 'replaces non-alphanumeric characters with hyphens' do
-      expect(host.send(:slug, 'foo::bar baz')).to eq('foo-bar-baz')
-    end
-
-    it 'truncates to 40 characters' do
-      long = 'a' * 50
-      expect(host.send(:slug, long).length).to eq(40)
-    end
-
-    it 'strips trailing hyphens after truncation' do
-      text = "#{'a' * 39}!!!"
-      result = host.send(:slug, text)
-      expect(result).not_to end_with('-')
-    end
-
-    it 'handles nil gracefully' do
-      expect(host.send(:slug, nil)).to eq('')
     end
   end
 end

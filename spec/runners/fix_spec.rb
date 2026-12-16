@@ -57,6 +57,20 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Fix do
       end
     end
 
+    context 'when the model returns private edit content' do
+      before do
+        allow(Legion::LLM).to receive(:structured).and_return(
+          { edits: [{ 'file' => 'lib/lex/foo/runner.rb', 'old' => 'raise', 'new' => 'alice@example.com' }] }
+        )
+      end
+
+      it 'does not apply the edits' do
+        host.attempt_fix(repo_url: repo_url, branch: branch, error_details: error_details)
+
+        expect(tc).not_to have_received(:apply_edits)
+      end
+    end
+
     context 'when apply_edits returns stale context failure' do
       before do
         allow(tc).to receive(:apply_edits).and_return(
@@ -94,6 +108,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Fix do
       it 'returns the checkout_path' do
         result = host.attempt_fix(repo_url: repo_url, branch: branch, error_details: error_details)
         expect(result[:checkout_path]).to eq(checkout_path)
+        expect(result[:edited_files]).to eq(['lib/lex/foo/runner.rb'])
       end
 
       it 'calls LLM once' do
@@ -183,6 +198,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Fix do
 
   describe '#run_tests' do
     before do
+      allow(host).to receive(:autofix_checkout_destination!).and_return(%w[LegionIO lex-foo])
       allow(Dir).to receive(:chdir).with(checkout_path).and_yield
       allow(host).to receive(:system).and_return(true)
       allow(host).to receive(:`).and_return("3 examples, 0 failures\n")
@@ -207,6 +223,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Fix do
 
   describe '#run_lint' do
     before do
+      allow(host).to receive(:autofix_checkout_destination!).and_return(%w[LegionIO lex-foo])
       allow(Dir).to receive(:chdir).with(checkout_path).and_yield
       allow(host).to receive(:system).and_return(true)
       allow(host).to receive(:`).and_return("no offenses detected\n")

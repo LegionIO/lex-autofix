@@ -18,7 +18,7 @@ module Legion
 
         attr_reader :opts
 
-        def initialize(github_token: nil, github_org: 'LegionIO', checkout_dir: nil, **extra)
+        def initialize(github_token: nil, github_org: nil, checkout_dir: nil, **extra)
           @opts = { github_token: github_token, github_org: github_org, checkout_dir: checkout_dir, **extra }
         end
       end

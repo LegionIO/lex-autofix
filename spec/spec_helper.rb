@@ -41,6 +41,22 @@ end
 require 'legion/extensions/autofix'
 
 RSpec.configure do |config|
+  config.before do
+    stub_const('Legion::Settings', Module.new do
+      def self.[](*) = nil
+
+      def self.dig(*keys)
+        {
+          %i[autofix enabled]             => true,
+          %i[autofix github org]          => 'LegionIO',
+          %i[autofix github repositories] => %w[lex-foo lex-bar],
+          %i[autofix github token]        => 'ghp_test_token',
+          %i[autofix llm max_retries]     => 3
+        }[keys]
+      end
+    end)
+  end
+
   config.expect_with :rspec do |expectations|
     expectations.include_chain_clauses_in_custom_matcher_descriptions = true
   end

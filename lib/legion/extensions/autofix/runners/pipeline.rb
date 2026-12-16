@@ -4,6 +4,7 @@ require_relative 'triage'
 require_relative 'diagnose'
 require_relative 'fix'
 require_relative 'ship'
+require_relative '../helpers/privacy'
 require_relative '../helpers/batch_buffer'
 
 module Legion
@@ -16,6 +17,7 @@ module Legion
           include Diagnose
           include Fix
           include Ship
+          include Legion::Extensions::Autofix::Helpers::Privacy
 
           def self.buffer
             @buffer ||= begin
@@ -29,6 +31,8 @@ module Legion
           end
 
           def handle_log_event(**event)
+            return { success: false, reason: 'autofix is disabled' } unless autofix_enabled?
+
             fingerprint = event[:error_fingerprint]
             if fingerprint
               return { success: true, action: :skip_wip } unless cache_get("autofix:wip:#{fingerprint}").nil?
@@ -41,26 +45,29 @@ module Legion
           end
 
           def run_pipeline
+            return { success: false, reason: 'autofix is disabled' } unless autofix_enabled?
+
             events = Pipeline.buffer.flush!
             triage_result = batch_triage(events: events)
             return triage_result unless triage_result[:success]
 
-            triage_result[:non_actionable].each do |cluster|
-              log.info("autofix: skipping non-actionable cluster: #{cluster[:summary]}")
-            end
-
             triage_result[:actionable].each do |cluster|
-              cluster_events = events.select { |e| e[:lex] == cluster[:suggested_repo] }
-              cluster_events = events if cluster_events.empty?
-              process_cluster(cluster: cluster, events: cluster_events)
+              autofix_cluster_events!(cluster: cluster, events: events)
+              cluster_result = process_cluster(cluster: cluster, events: events)
+              return cluster_result unless cluster_result[:success]
             end
 
             { success: true }
+          rescue StandardError => e
+            autofix_failure(error: e)
           end
 
           def process_cluster(cluster:, events:)
+            selected_events = autofix_cluster_events!(cluster: cluster, events: events)
+            org = Legion::Settings.dig(:autofix, :github, :org)
+            repo = cluster[:suggested_repo]
+            autofix_destination!(owner: org, repo: repo)
             token        = resolve_token
-            org          = resolve_org
             max_retries  = resolve_max_retries
             checkout_dir = resolve_checkout_dir
 
@@ -68,29 +75,27 @@ module Legion
             return github_result unless github_result[:success]
 
             issue_number = github_result[:issue_number]
-            repo         = cluster[:suggested_repo]
-
             return { success: true, action: :issue_only } if github_result[:action] == :skipped
 
             summary  = cluster[:summary].to_s
             repo_url = "https://github.com/#{org}/#{repo}.git"
-            branch   = "autofix/#{issue_number}-#{slug(summary)}"
+            branch   = autofix_generated_branch(owner: org, repo: repo, issue_number: issue_number)
 
             fix_result = attempt_fix(
               repo_url:      repo_url,
               branch:        branch,
-              error_details: events.first,
+              error_details: selected_events.first,
               max_retries:   max_retries,
-              checkout_dir:  checkout_dir
+              checkout_dir:  checkout_dir,
+              org:           org,
+              repo:          repo
             )
 
-            unless fix_result[:success]
-              log.warn("autofix: fix failed for cluster #{cluster[:summary]}: #{fix_result[:reason]}")
-              return fix_result
-            end
+            return fix_result unless fix_result[:success]
 
             ship(
               checkout_path: fix_result[:checkout_path],
+              edited_files:  fix_result.fetch(:edited_files),
               owner:         org,
               repo:          repo,
               branch:        branch,
@@ -99,6 +104,8 @@ module Legion
               token:         token,
               checkout_dir:  checkout_dir
             )
+          rescue StandardError => e
+            autofix_failure(error: e)
           end
 
           private
@@ -106,33 +113,29 @@ module Legion
           def resolve_token
             Legion::Settings.dig(:autofix, :github, :token)
           rescue StandardError => e
-            log.warn("autofix: could not resolve token: #{e.message}")
+            autofix_log(error: e, context: 'autofix token unavailable')
             nil
           end
 
           def resolve_org
-            Legion::Settings.dig(:autofix, :github, :org) || 'LegionIO'
+            Legion::Settings.dig(:autofix, :github, :org)
           rescue StandardError => e
-            log.warn("autofix: could not resolve org: #{e.message}")
-            'LegionIO'
+            autofix_log(error: e, context: 'autofix organization unavailable')
+            nil
           end
 
           def resolve_max_retries
             Legion::Settings.dig(:autofix, :llm, :max_retries) || 3
           rescue StandardError => e
-            log.warn("autofix: could not resolve max_retries: #{e.message}")
+            autofix_log(error: e, context: 'autofix retries unavailable')
             3
           end
 
           def resolve_checkout_dir
             Legion::Settings.dig(:autofix, :checkout_dir)
           rescue StandardError => e
-            log.warn("autofix: could not resolve checkout_dir: #{e.message}")
+            autofix_log(error: e, context: 'autofix checkout directory unavailable')
             nil
-          end
-
-          def slug(text)
-            text.to_s.downcase.gsub(/[^a-z0-9]+/, '-').slice(0, 40).chomp('-')
           end
 
           def cache_get(key)

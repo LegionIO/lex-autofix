@@ -156,6 +156,37 @@ RSpec.describe Legion::Extensions::Autofix::Helpers::TempCheckout do
         expect(result[:reason]).to include('file not found')
       end
     end
+
+    [nil, {}, [], [{ file: 'app.rb', old: 42, new: 'updated' }], [{ file: 'app.rb', old: '', new: 'updated' }]].each do |edits|
+      it "rejects malformed edits #{edits.inspect} before modifying files" do
+        path = File.join(checkout_path, 'app.rb')
+        File.write(path, 'original')
+
+        expect { checkout.apply_edits(checkout_path: checkout_path, edits: edits) }
+          .to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
+        expect(File.read(path)).to eq('original')
+      end
+    end
+
+    it 'accepts canonical symbol-keyed edits' do
+      path = File.join(checkout_path, 'app.rb')
+      File.write(path, 'original')
+
+      result = checkout.apply_edits(checkout_path: checkout_path, edits: [{ file: 'app.rb', old: 'original', new: 'updated' }])
+
+      expect(result[:success]).to be(true)
+      expect(File.read(path)).to eq('updated')
+    end
+
+    it 'rejects private edit content without modifying files' do
+      path = File.join(checkout_path, 'app.rb')
+      File.write(path, 'original')
+
+      expect do
+        checkout.apply_edits(checkout_path: checkout_path, edits: [{ file: 'app.rb', old: 'original', new: 'alice@example.com' }])
+      end.to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
+      expect(File.read(path)).to eq('original')
+    end
   end
 
   describe '#read_files' do
@@ -185,6 +216,44 @@ RSpec.describe Legion::Extensions::Autofix::Helpers::TempCheckout do
     it 'returns an empty hash when no files exist' do
       result = checkout.read_files(checkout_path: checkout_path, file_paths: ['nope.rb'])
       expect(result).to eq({})
+    end
+  end
+
+  describe 'checkout containment' do
+    let(:checkout_path) { File.join(tmpdir, 'repo') }
+    let(:outside_path) { File.join(tmpdir, 'outside.rb') }
+
+    before do
+      FileUtils.mkdir_p(checkout_path)
+      File.write(outside_path, 'outside secret')
+      File.symlink(outside_path, File.join(checkout_path, 'escape.rb'))
+      File.symlink(tmpdir, File.join(checkout_path, 'escape_dir'))
+      FileUtils.mkdir_p(File.join(checkout_path, '.git'))
+      File.write(File.join(checkout_path, '.git', 'config'), 'outside secret')
+    end
+
+    ['../outside.rb', 'escape.rb', 'escape_dir/outside.rb', '.git/config'].each do |path|
+      it "does not read #{path} into an LLM source payload" do
+        expect(File).not_to receive(:read)
+
+        expect { checkout.read_files(checkout_path: checkout_path, file_paths: [path]) }
+          .to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
+      end
+
+      it "does not write #{path} or apply preceding edits" do
+        local_path = File.join(checkout_path, 'app.rb')
+        File.write(local_path, 'original')
+        edits = [
+          { file: 'app.rb', old: 'original', new: 'updated' },
+          { file: path, old: 'outside secret', new: 'overwritten' }
+        ]
+
+        expect { checkout.apply_edits(checkout_path: checkout_path, edits: edits) }
+          .to raise_error(Legion::Extensions::Autofix::Helpers::Privacy::Blocked)
+        expect(File.read(outside_path)).to eq('outside secret')
+        expect(File.read(local_path)).to eq('original')
+        expect(File.read(File.join(checkout_path, '.git', 'config'))).to eq('outside secret')
+      end
     end
   end
 end

@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.2] - 2026-12-16
+- Require explicit top-level opt-in, organization, and repository allowlists; sanitize offline before LLM/GitHub publication and create draft PRs.
+- Validate effective Git push destinations and publish only explicitly validated edit paths, excluding unrelated staged or generated files.
+- Reject malformed edits, traversal and symlink escapes before source reads or writes; keep failure diagnostics without raw exception messages or paths.
+- Register disabled-by-default policy under the existing top-level `autofix` namespace without overriding explicit user configuration.
 
 ## [0.2.1] - 2026-03-30
 

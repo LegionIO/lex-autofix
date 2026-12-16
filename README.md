@@ -47,9 +47,11 @@ Events are grouped by `error_fingerprint` (falling back to `lex:exception_class`
 - `autofix:wip:<fingerprint>` — a fix is in progress; skip
 - `autofix:fixed:<fingerprint>` — already resolved; skip
 
-On flush, the pipeline runs: **triage** (LLM clusters actionable vs transient errors) → **diagnose** (search or create a GitHub issue) → **fix** (`Fix` runner extracts file paths from `caller_file` and `backtrace`, applies LLM-generated edits, validates with rspec + rubocop) → **ship** (commit, push branch, open PR).
+Only active when `autofix.enabled` is exactly `true`, with an explicit GitHub organization and repository allowlist.
 
-Only active when `Legion::LLM.started?` returns true.
+The publication boundary uses Privatecore's offline pattern detector and irreversible redaction. Pattern detection covers configured formats only; it is not a complete PHI detector, and values that cannot be sanitized fail closed.
+
+Source reads and model edits must stay inside the temporary checkout; traversal, escaping symlinks and `.git` paths are rejected. Only existing tracked `edited_files` are staged and committed, after checking the final diff for detected private data. Direct `ship` / `commit_and_push` callers must supply that list. Fetch and effective push URLs must resolve to the same explicitly permitted GitHub repository.
 
 ## Installation
 
@@ -61,13 +63,17 @@ gem 'lex-autofix'
 
 ## Configuration
 
+Configuration remains under top-level `autofix`, not `extensions.autofix`. Registered defaults fill missing values without overriding explicit user policy.
+
 | Setting | Default | Purpose |
-|---|---|---|
+|---------|---------|---------|
+| `autofix.enabled` | `false` | Exact opt-in required before buffering, triage, fixing, or publication |
 | `autofix.batch.window_seconds` | `300` | Time window before batch flush |
 | `autofix.batch.count_threshold` | `3` | Error count per group to trigger flush |
 | `autofix.llm.max_retries` | `3` | Max LLM fix attempts before issue-only |
 | `autofix.github.token` | `nil` | GitHub PAT (supports `vault://`) |
-| `autofix.github.org` | `LegionIO` | GitHub org for issue and PR operations |
+| `autofix.github.org` | required | Explicit GitHub organization; no public default |
+| `autofix.github.repositories` | required | Exact repository-name allowlist |
 | `autofix.checkout_dir` | `~/.legionio/autofix/` | Temp directory for repo checkouts |
 
 ## License

@@ -4,11 +4,11 @@
 - **Parent**: `/Users/miverso2/rubymine/legion/extensions-agentic/CLAUDE.md`
 - **Grandparent**: `/Users/miverso2/rubymine/legion/CLAUDE.md`
 
-**Version**: 0.1.4
+**Version**: 0.2.2
 
 ## What This Does
 
-Subscribes to the `legion.logging` RabbitMQ exchange, batches error events, triages them via LLM, manages GitHub issues, and opens PRs with automated code fixes. Scoped to LegionIO org repos only.
+Subscribes to the `legion.logging` RabbitMQ exchange, batches error events, triages them via LLM, manages GitHub issues, and opens draft PRs with automated code fixes. Disabled unless explicitly enabled with a GitHub organization and repository allowlist. Outbound content uses offline pattern redaction; file access is confined to the temporary checkout and only validated edit paths are committed.
 
 ## Architecture
 
@@ -49,11 +49,13 @@ Pipeline: batch_triage --> check_github --> attempt_fix --> ship
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
+| `autofix.enabled` | false | Exact opt-in for actor and direct runner calls |
 | `autofix.batch.window_seconds` | 300 | Time window before batch flush |
 | `autofix.batch.count_threshold` | 3 | Error count per group to trigger flush |
 | `autofix.llm.max_retries` | 3 | Max fix attempts before issue-only |
 | `autofix.github.token` | nil | GitHub PAT (supports `vault://`) |
-| `autofix.github.org` | LegionIO | GitHub org for operations |
+| `autofix.github.org` | required | Explicit GitHub organization |
+| `autofix.github.repositories` | required | Exact repository-name allowlist |
 | `autofix.checkout_dir` | ~/.legionio/autofix/ | Temp directory for checkouts |
 
 ## Design Doc

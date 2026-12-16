@@ -2,6 +2,7 @@
 
 require 'fileutils'
 require 'securerandom'
+require 'legion/extensions/autofix/helpers/privacy'
 
 module Legion
   module Extensions
@@ -9,6 +10,8 @@ module Legion
       module Helpers
         # Manages temporary git checkouts for applying and testing code fixes.
         class TempCheckout
+          include Legion::Extensions::Autofix::Helpers::Privacy
+
           DEFAULT_BASE_DIR = '~/.legionio/autofix/'
           FILE_READ_CAP = 10
 
@@ -37,9 +40,10 @@ module Legion
           end
 
           def apply_edits(checkout_path:, edits:)
-            edits.each do |edit|
-              file_path = ::File.join(checkout_path, edit['file'])
-              return { success: false, reason: "file not found: #{edit['file']}" } unless ::File.exist?(file_path)
+            edits = autofix_edits!(edits: edits)
+            paths = edits.map { |edit| autofix_checkout_file!(checkout_path: checkout_path, relative_path: edit.fetch('file')) }
+            edits.zip(paths).each do |edit, file_path|
+              return { success: false, reason: "file not found: #{edit['file']}" } unless ::File.file?(file_path)
 
               content = ::File.read(file_path)
               return { success: false, reason: "old string not found in #{edit['file']}" } unless content.include?(edit['old'])
@@ -54,8 +58,8 @@ module Legion
             capped = file_paths.first(FILE_READ_CAP)
             result = {}
             capped.each do |rel_path|
-              abs_path = ::File.join(checkout_path, rel_path)
-              next unless ::File.exist?(abs_path)
+              abs_path = autofix_checkout_file!(checkout_path: checkout_path, relative_path: rel_path)
+              next unless ::File.file?(abs_path)
 
               result[rel_path] = ::File.read(abs_path)
             end
