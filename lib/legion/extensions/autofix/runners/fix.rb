@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative '../helpers/privacy'
 require_relative '../helpers/prompts'
 require_relative '../helpers/temp_checkout'
 
@@ -8,11 +9,15 @@ module Legion
     module Autofix
       module Runners
         module Fix # rubocop:disable Legion/Extension/RunnerIncludeHelpers
-          def attempt_fix(repo_url: nil, branch: nil, error_details: nil, issue_number: nil, # rubocop:disable Metrics/ParameterLists
+          include Legion::Extensions::Autofix::Helpers::Privacy
+
+          def attempt_fix(repo_url: nil, branch: nil, error_details: nil, issue_number: nil, # rubocop:disable Metrics/ParameterLists, Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
                           org: nil, repo: nil, summary: nil, max_retries: 3, checkout_dir: nil, **)
             repo_url ||= "https://github.com/#{org}/#{repo}.git" if org && repo
+            autofix_repo_url!(repo_url: repo_url, owner: org, repo: repo)
             branch ||= "autofix/#{issue_number}-#{slug(summary || 'fix')}" if issue_number
             error_details ||= {}
+            autofix_authorize!(repo: error_details[:lex]) if error_details.is_a?(Hash) && error_details[:lex]
 
             tc_opts = checkout_dir ? { base_dir: checkout_dir } : {}
             tc = Helpers::TempCheckout.new(**tc_opts)
@@ -65,8 +70,7 @@ module Legion
             tc.cleanup(checkout_path)
             { success: false, reason: "fix failed after max retries (#{max_retries})" }
           rescue StandardError => e
-            log.log_exception(e, context: 'autofix: attempt_fix failed')
-            { success: false, reason: e.message }
+            autofix_failure(error: e)
           end
 
           def run_tests(checkout_path:)
@@ -115,13 +119,16 @@ module Legion
           end
 
           def build_messages(attempt:, error_details:, files:, test_output:)
+            safe_details = autofix_sanitize(value: error_details)
+            safe_files = autofix_sanitize(value: files)
+            safe_output = autofix_sanitize(value: test_output.to_s)
             prompt = if attempt.zero?
-                       Helpers::Prompts.fix(error_details: error_details, files: files)
+                       Helpers::Prompts.fix(error_details: safe_details, files: safe_files)
                      else
-                       Helpers::Prompts.fix_retry(error_details: error_details, files: files,
-                                                  test_output: test_output.to_s)
+                       Helpers::Prompts.fix_retry(error_details: safe_details, files: safe_files,
+                                                  test_output: safe_output)
                      end
-            [{ role: 'user', content: prompt }]
+            [{ role: 'user', content: autofix_sanitize(value: prompt) }]
           end
         end
       end

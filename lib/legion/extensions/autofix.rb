@@ -22,6 +22,7 @@ end
 if defined?(Legion::Extensions::Core)
   require_relative 'autofix/helpers/batch_buffer'
   require_relative 'autofix/helpers/prompts'
+  require_relative 'autofix/helpers/privacy'
   require_relative 'autofix/helpers/temp_checkout'
   require_relative 'autofix/helpers/client'
   require_relative 'autofix/runners/triage'

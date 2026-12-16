@@ -27,7 +27,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
     stub_const('Legion::Extensions::Github::Client', Class.new do
       def initialize(token:); end
 
-      def create_pull_request(owner:, repo:, title:, head:, base:, body:); end
+      def create_pull_request(owner:, repo:, title:, head:, base:, body:, draft:); end
     end)
     allow(Legion::Extensions::Github::Client).to receive(:new).with(token: token).and_return(github_client)
     allow(Legion::Extensions::Autofix::Helpers::TempCheckout).to receive(:new).and_return(tc)
@@ -127,7 +127,8 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Ship do
           title: 'fix: boom',
           head:  branch,
           base:  'main',
-          body:  'Closes #42'
+          body:  'Closes #42',
+          draft: true
         )
       end
     end

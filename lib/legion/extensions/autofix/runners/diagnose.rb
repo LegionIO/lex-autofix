@@ -1,31 +1,41 @@
 # frozen_string_literal: true
 
+require_relative '../helpers/privacy'
 module Legion
   module Extensions
     module Autofix
       module Runners
         module Diagnose # rubocop:disable Legion/Extension/RunnerIncludeHelpers
+          include Legion::Extensions::Autofix::Helpers::Privacy
+
           def check_github(cluster:, events:, token: nil, org: nil, **)
-            token ||= resolve_token
-            org ||= resolve_org
+            selected_events = autofix_cluster_events!(cluster: cluster, events: events)
+            configured_org = Legion::Settings.dig(:autofix, :github, :org)
+            org ||= configured_org
             repo = cluster[:suggested_repo]
-            exception_class = events.first[:exception_class] || 'unknown'
+            autofix_destination!(owner: org, repo: repo)
+            token ||= Legion::Settings.dig(:autofix, :github, :token)
+            exception_class = selected_events.first[:exception_class] || 'unknown'
             client = Legion::Extensions::Github::Client.new(token: token)
             search_result = client.search_issues(
-              query: "repo:#{org}/#{repo} is:open label:autofix #{exception_class}"
+              query: autofix_sanitize(
+                value: "repo:#{org}/#{repo} is:open label:autofix #{exception_class}"
+              )
             )
             items = search_result.dig(:result, :items) || []
 
             result = if items.any?
-                       update_existing_issue(client: client, issue: items.first, events: events, org: org, repo: repo)
+                       update_existing_issue(client: client, issue: items.first, events: selected_events,
+                                             org: org, repo: repo)
                      else
-                       ctx = build_issue_context(cluster: cluster, events: events, exception_class: exception_class)
+                       ctx = build_issue_context(cluster: cluster, events: selected_events,
+                                                 exception_class: exception_class)
                        open_new_issue(client: client, cluster: cluster, org: org, repo: repo, ctx: ctx)
                      end
 
-            result.merge(org: org, repo: cluster[:suggested_repo], cluster: cluster, events: events)
+            result.merge(org: org, repo: repo, cluster: cluster, events: selected_events)
           rescue StandardError => e
-            { success: false, reason: e.message }
+            autofix_failure(error: e)
           end
 
           private
@@ -37,8 +47,10 @@ module Legion
             new_locations = caller_locations.reject { |loc| issue_body.include?(loc) }
 
             if new_locations.any?
-              comment_body = "**Additional caller locations observed:**\n\n" \
-                             "#{new_locations.map { |l| "- #{l}" }.join("\n")}"
+              comment_body = autofix_sanitize(
+                value: "**Additional caller locations observed:**\n\n" \
+                       "#{new_locations.map { |location| "- #{location}" }.join("\n")}"
+              )
               client.create_comment(owner: org, repo: repo, issue_number: issue_number, body: comment_body)
               { success: true, action: :commented, issue_number: issue_number }
             else
@@ -54,7 +66,7 @@ module Legion
               occurrences:      events.size,
               first_seen:       first[:first_seen] || 'unknown',
               message:          first[:message],
-              backtrace_lines:  (first[:backtrace] || []).first(5).map { |l| "    #{l}" }.join("\n"),
+              backtrace_lines:  Array(first[:backtrace]).first(5).map { |line| "    #{line}" }.join("\n"),
               diagnosis:        cluster[:diagnosis] || cluster[:summary]
             }
           end
@@ -88,11 +100,12 @@ module Legion
 
               #{ctx[:diagnosis]}
             BODY
+            body = autofix_sanitize(value: body)
 
             result = client.create_issue(
               owner:  org,
               repo:   repo,
-              title:  "autofix: #{cluster[:summary]}",
+              title:  autofix_sanitize(value: "autofix: #{cluster[:summary]}"),
               body:   body,
               labels: ['autofix']
             )

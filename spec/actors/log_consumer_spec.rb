@@ -55,16 +55,16 @@ RSpec.describe Legion::Extensions::Autofix::Actor::LogConsumer do
         end)
       end
 
-      it 'returns false' do
-        expect(actor.enabled?).to be(false)
+      it 'returns true' do
+        expect(actor.enabled?).to be(true)
       end
     end
 
     context 'when Legion::LLM is not defined' do
       before { hide_const('Legion::LLM') }
 
-      it 'returns false' do
-        expect(actor.enabled?).to be(false)
+      it 'returns true' do
+        expect(actor.enabled?).to be(true)
       end
     end
   end

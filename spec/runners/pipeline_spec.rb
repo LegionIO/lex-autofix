@@ -24,6 +24,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
       summary:        'RuntimeError in lex-foo',
       actionable:     true,
       suggested_repo: 'lex-foo',
+      events:         [0],
       diagnosis:      'Unhandled RuntimeError'
     }
   end
@@ -56,7 +57,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
 
       def create_comment(owner:, repo:, issue_number:, body:); end
 
-      def create_pull_request(owner:, repo:, title:, head:, base:, body:); end
+      def create_pull_request(owner:, repo:, title:, head:, base:, body:, draft:); end
     end)
 
     described_class.instance_variable_set(:@buffer, buffer)
@@ -276,8 +277,14 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Pipeline do
 
     before do
       stub_const('Legion::Settings', Module.new do
-        def self.dig(*_keys)
-          nil
+        def self.dig(*keys)
+          {
+            %i[autofix enabled]             => true,
+            %i[autofix github org]          => 'LegionIO',
+            %i[autofix github repositories] => %w[lex-foo lex-bar],
+            %i[autofix github token]        => 'ghp_test_token',
+            %i[autofix llm max_retries]     => 3
+          }[keys]
         end
 
         def self.[](*)

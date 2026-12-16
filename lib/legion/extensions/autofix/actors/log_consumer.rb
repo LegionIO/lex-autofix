@@ -11,7 +11,10 @@ module Legion
           def generate_task? = false
 
           def enabled? # rubocop:disable Legion/Extension/ActorEnabledSideEffects
-            !!(defined?(Legion::LLM) && Legion::LLM.respond_to?(:started?) && Legion::LLM.started?)
+            defined?(Legion::Settings) && Legion::Settings.dig(:autofix, :enabled) == true
+          rescue StandardError => e
+            Legion::Logging.warn("autofix actor settings unavailable: #{e.class}")
+            false
           end
         end
       end

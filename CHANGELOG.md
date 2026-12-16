@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Require explicit top-level opt-in, organization, and repository allowlists; sanitize offline before LLM/GitHub publication and create draft PRs.
 
 ## [0.2.1] - 2026-03-30
 

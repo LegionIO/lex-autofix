@@ -11,15 +11,19 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Diagnose do
 
   let(:cluster) do
     {
+      id:             'c1',
+      actionable:     true,
       suggested_repo: 'lex-foo',
       summary:        'RuntimeError in lex-foo worker',
-      diagnosis:      'Unhandled RuntimeError during task processing'
+      diagnosis:      'Unhandled RuntimeError during task processing',
+      events:         [0, 1]
     }
   end
 
   let(:events) do
     [
       {
+        lex:             'lex-foo',
         exception_class: 'RuntimeError',
         message:         'something exploded',
         caller_file:     'lib/lex/foo/runner.rb',
@@ -34,6 +38,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Diagnose do
         ]
       },
       {
+        lex:             'lex-foo',
         exception_class: 'RuntimeError',
         message:         'something exploded again',
         caller_file:     'lib/lex/foo/runner.rb',

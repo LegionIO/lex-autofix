@@ -1,13 +1,17 @@
 # frozen_string_literal: true
 
-require_relative '../helpers/temp_checkout'
+require_relative '../helpers/privacy'
 
 module Legion
   module Extensions
     module Autofix
       module Runners
         module Ship # rubocop:disable Legion/Extension/RunnerIncludeHelpers
+          include Legion::Extensions::Autofix::Helpers::Privacy
+
           def commit_and_push(checkout_path:, branch:, message:)
+            raise Legion::Extensions::Autofix::Helpers::Privacy::Blocked, 'autofix is disabled' unless autofix_enabled?
+
             Dir.chdir(checkout_path) do
               return { success: false, reason: 'git add failed' } unless system('git', 'add', '-A')
               return { success: false, reason: 'git commit failed' } unless system('git', 'commit', '-m', message)
@@ -18,29 +22,32 @@ module Legion
           end
 
           def open_pr(owner:, repo:, branch:, title:, body:, token:)
+            autofix_destination!(owner: owner, repo: repo)
             client = Legion::Extensions::Github::Client.new(token: token)
             result = client.create_pull_request(
               owner: owner,
               repo:  repo,
-              title: title,
+              title: autofix_sanitize(value: title),
               head:  branch,
               base:  'main',
-              body:  body
+              body:  autofix_sanitize(value: body),
+              draft: true
             )
             pr = result[:result] || result
             { success: true, pr_number: pr[:number], url: pr[:html_url] }
           rescue StandardError => e
-            { success: false, reason: e.message }
+            autofix_failure(error: e)
           end
 
           def ship(checkout_path:, branch:, issue_number:, summary:, owner: nil, repo: nil, # rubocop:disable Metrics/ParameterLists
                    token: nil, org: nil, checkout_dir: nil, **)
-            owner ||= org
-            token ||= resolve_token
+            owner ||= org || Legion::Settings.dig(:autofix, :github, :org)
+            autofix_destination!(owner: owner, repo: repo)
+            token ||= Legion::Settings.dig(:autofix, :github, :token)
             commit_result = commit_and_push(
               checkout_path: checkout_path,
               branch:        branch,
-              message:       "fix: #{summary}"
+              message:       autofix_sanitize(value: "fix: #{summary}")
             )
             return commit_result unless commit_result[:success]
 
@@ -58,7 +65,7 @@ module Legion
 
             pr_result
           rescue StandardError => e
-            { success: false, reason: e.message }
+            autofix_failure(error: e)
           end
         end
       end

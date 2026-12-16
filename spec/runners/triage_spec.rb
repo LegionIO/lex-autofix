@@ -14,7 +14,7 @@ RSpec.describe Legion::Extensions::Autofix::Runners::Triage do
   end
 
   let(:actionable_cluster) do
-    { id: 'c1', summary: 'RuntimeError in lex-foo', actionable: true, events: [0] }
+    { id: 'c1', summary: 'RuntimeError in lex-foo', actionable: true, events: [0], suggested_repo: 'lex-foo' }
   end
 
   let(:non_actionable_cluster) do

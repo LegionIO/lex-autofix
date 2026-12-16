@@ -25,6 +25,7 @@ Gem::Specification.new do |spec|
   spec.add_dependency 'legion-settings',  '>= 1.3.14'
   spec.add_dependency 'legion-transport', '>= 1.3.9'
   spec.add_dependency 'lex-github',       '>= 0.2'
+  spec.add_dependency 'lex-privatecore', '>= 0.2.1'
 
   spec.metadata['rubygems_mfa_required'] = 'true'
 end
